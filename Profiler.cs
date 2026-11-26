@@ -148,10 +148,10 @@ namespace Bastard
             sb.Append("Main".PadRight(PadRight));
             sb.Append((m_Main.Avg.ToString("F2") + "/" + m_Main.Max.ToString("F1")).PadLeft(PadLeft));
 
-            ref var entries = ref Profile.Entries.Data;
+            ref readonly var entries = ref Profile.Entries;
             for (int i = 0; i < entries.Length; i++)
             {
-                ref var entry = ref entries.ElementAt(i);
+                var entry = entries[i];
                 if (entry.Avg == 0 && entry.Max == 0)
                 {
                     continue;

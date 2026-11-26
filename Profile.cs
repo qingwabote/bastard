@@ -14,10 +14,8 @@ namespace Bastard
         public float Max;
     }
 
-    /* A fixed size profile struct supports burst compile time evaluation */
     public struct Profile
     {
-        /* A readonly handle can easily use in burst as static readonly field */
         public readonly struct Handle
         {
             public readonly ref struct Scope
@@ -66,32 +64,44 @@ namespace Bastard
 
         public static float FPS { get; private set; }
 
-        private class EntriesTag { }
-        public static readonly SharedStatic<FixedList512Bytes<Entry>> Entries = SharedStatic<FixedList512Bytes<Entry>>.GetOrCreate<EntriesTag>();
-
         private struct Timer
         {
             public double Now;
             public float Sum;
             public float Max;
         }
-        private static readonly SharedStatic<FixedList512Bytes<Timer>> s_Timers = SharedStatic<FixedList512Bytes<Timer>>.GetOrCreate<Timer>();
 
-        private class RunningTag { }
-        private static readonly SharedStatic<bool> s_Running = SharedStatic<bool>.GetOrCreate<RunningTag>();
+        private struct State
+        {
+            public FixedList512Bytes<Entry> Entries;
+            public FixedList512Bytes<Timer> Timers;
+            public bool Running;
+        }
+        private class StateTag { }
+        private static readonly SharedStatic<State> s_State = SharedStatic<State>.GetOrCreate<StateTag>();
 
-        private static readonly Handle s_Render;
+        public static ref readonly FixedList512Bytes<Entry> Entries => ref s_State.Data.Entries;
+
+        private static readonly Handle s_Render = new(0);
 
         static Profile()
         {
-            Entries.Data = new() { new Entry() { Name = "Render" } };
-            s_Timers.Data = new() { default };
-            s_Render = new(0);
+            Initialize();
+        }
+
+        /// <summary>
+        /// Use BurstDiscard to escape the duplicated invocation from burst
+        /// </summary>
+        [BurstDiscard]
+        private static void Initialize()
+        {
+            s_State.Data.Entries = new() { new Entry() { Name = "Render" } };
+            s_State.Data.Timers = new() { default };
         }
 
         public static void Run()
         {
-            if (s_Running.Data)
+            if (s_State.Data.Running)
             {
                 return;
             }
@@ -117,11 +127,11 @@ namespace Bastard
 
                 FPS = math.round(frames / elapse);
 
-                ref var entries = ref Entries.Data;
-                for (int i = 0; i < entries.Length; i++)
+                ref var state = ref s_State.Data;
+                for (int i = 0; i < state.Entries.Length; i++)
                 {
-                    ref var timer = ref s_Timers.Data.ElementAt(i);
-                    ref var entry = ref entries.ElementAt(i);
+                    ref var timer = ref state.Timers.ElementAt(i);
+                    ref var entry = ref state.Entries.ElementAt(i);
                     entry.Avg = timer.Sum / frames;
                     entry.Max = timer.Max;
                     timer = default;
@@ -133,22 +143,25 @@ namespace Bastard
 
             Reset();
 
-            s_Running.Data = true;
+            s_State.Data.Running = true;
         }
 
+        /// <summary>
+        /// Give up burst compatibility. This function may be invoked by static initialization in burst, its side effects will not persist across play mode sessions.
+        /// There is no reliable way to report an error in burst static initialization, so I take a step back and disable all invocations in burst.
+        /// </summary>
+        [BurstDiscard]
         public static Handle DefineEntry(FixedString32Bytes name)
         {
-            if (Entries.Data.Length >= Entries.Data.Capacity)
-            {
-                return default;
-            }
+            ref var state = ref s_State.Data;
 
-            Entries.Data.Add(new Entry()
+            state.Entries.Add(new Entry()
             {
                 Name = name
             });
-            s_Timers.Data.Add(default);
-            return new(Entries.Data.Length - 1);
+            state.Timers.Add(default);
+
+            return new(state.Entries.Length - 1);
         }
 
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -157,54 +170,64 @@ namespace Bastard
 
         private static void Begin(int entry)
         {
-            s_Timers.Data.ElementAt(entry).Now = emscripten_get_now();
+            ref var state = ref s_State.Data;
+
+            state.Timers.ElementAt(entry).Now = emscripten_get_now();
         }
 
         private static void End(int entry)
         {
-            Delta(entry, (float)(emscripten_get_now() - s_Timers.Data.ElementAt(entry).Now));
+            ref var state = ref s_State.Data;
+
+            Delta(entry, (float)(emscripten_get_now() - state.Timers.ElementAt(entry).Now));
         }
 #else
         private static void Begin(int entry)
         {
-            if (!s_Running.Data)
+            ref var state = ref s_State.Data;
+
+            if (!state.Running)
             {
                 return;
             }
 
             JobHandle.ScheduleBatchedJobs();
-            s_Timers.Data.ElementAt(entry).Now = Time.realtimeSinceStartupAsDouble;
+            state.Timers.ElementAt(entry).Now = Time.realtimeSinceStartupAsDouble;
         }
 
         private static void End(int entry)
         {
-            if (!s_Running.Data)
+            ref var state = ref s_State.Data;
+
+            if (!state.Running)
             {
                 return;
             }
 
             JobHandle.ScheduleBatchedJobs();
-            Delta(entry, (float)(Time.realtimeSinceStartupAsDouble - s_Timers.Data.ElementAt(entry).Now) * 1000);
+            Delta(entry, (float)(Time.realtimeSinceStartupAsDouble - state.Timers.ElementAt(entry).Now) * 1000);
         }
 #endif
 
         private static void Delta(int entry, float value)
         {
-            if (!s_Running.Data)
+            ref var state = ref s_State.Data;
+
+            if (!state.Running)
             {
                 return;
             }
 
-            ref var timer = ref s_Timers.Data.ElementAt(entry);
+            ref var timer = ref state.Timers.ElementAt(entry);
             timer.Sum += value;
             timer.Max = math.max(value, timer.Max);
         }
 
         public static void Reset()
         {
-            s_Timers.Data = new()
+            s_State.Data.Timers = new()
             {
-                Length = s_Timers.Data.Length
+                Length = s_State.Data.Timers.Length
             };
         }
     }
