@@ -14,12 +14,6 @@
     "precompiledReferences": [],
     "autoReferenced": true,
     "defineConstraints": [],
-    "versionDefines": [
-        {
-            "name": "com.unity.entities.graphics",
-            "expression": "0.0.1",
-            "define": "BASTARD_ENTITIES_GRAPHICS"
-        }
-    ],
+    "versionDefines": [],
     "noEngineReferences": false
 }
